@@ -47,9 +47,15 @@ Either way, re-upload the files any time you want to update the app.
    **Start Game**.
 3. On your turn, tap **Roll Dice**, physically roll your colored dice, then
    either:
-   - **Camera tab** — tap **Capture**, check the detected values (tap any
-     chip's − / + to fix a misread, ✕ to remove a false detection, or
-     "+ Add a die I missed"), then **Confirm & Score**; or
+   - **Camera tab (live, default)** — just hold your phone over the dice.
+     The app reads the feed continuously and shows what it's seeing in real
+     time; once the reading holds steady for about a second it locks
+     (viewfinder turns green) and shows a short countdown before it scores
+     automatically. During that countdown you can tap **Edit** to fix a
+     misread before it counts, or **Keep Reading** to ignore a bad lock and
+     keep scanning. If it's struggling (bad light, dice that look alike),
+     tap **Freeze & Edit Manually** at any time to grab the current frame
+     and fix the values by hand instead; or
    - **Manual tab** — tap each die face to set what it actually rolled,
      then **Confirm & Score**.
 4. The app totals the roll using Farkle scoring rules, adds it to your turn
@@ -64,14 +70,18 @@ groups play Farkle slightly differently.
 
 ## Notes on the camera detection
 
-Dice reading is done entirely on-device with OpenCV.js: it looks for blobs
-matching each calibrated color, then counts the pips inside each one. It's a
-heuristic, not a trained model, so glare, shadows, touching dice, or very
-low light can throw it off — that's exactly why every detected value is
-editable before it's scored, and why Manual entry exists as a full
-equivalent, not an afterthought. Recalibrating a color (Settings → that
-color → Recalibrate) in the lighting you'll actually be playing under
-usually fixes most misreads.
+Dice reading is done entirely on-device with OpenCV.js: several times a
+second it looks for blobs matching the active color, then counts the pips
+inside each one, so it reads the roll live rather than waiting for a photo.
+It's a heuristic, not a trained model, so glare, shadows, touching dice, or
+very low light can throw it off — that's exactly why it only locks in a
+reading once the same values hold steady for about a second, why that lock
+has a short countdown you can cancel or edit, and why Manual entry exists as
+a full equivalent, not an afterthought. Recalibrating a color (Settings →
+that color → Recalibrate) in the lighting you'll actually be playing under
+usually fixes most misreads. Running the camera continuously does use more
+battery than a single snapshot would — that's the trade-off for not having
+to tap a shutter button.
 
 ## Files
 

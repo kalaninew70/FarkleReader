@@ -1,8 +1,12 @@
 /**
  * Camera-based dice detection using OpenCV.js.
  *
- * Approach (runs once per "Capture" tap, not every video frame — this keeps
- * it fast and battery-friendly on a phone):
+ * app.js calls analyzeFrame() repeatedly (a few times a second) to give a
+ * "live" reading experience, so every cv.Mat allocated in here is deleted
+ * before returning — a leak that's harmless once is a crash within a
+ * minute once this runs continuously.
+ *
+ * Approach:
  *
  *  1. For each calibrated color (e.g. "Blue", "Red"), build an HSV color
  *     mask across the captured frame.
@@ -131,7 +135,10 @@
   // ---- Die + pip detection ----------------------------------------------------
 
   function contourAt(cv, mask, rect) {
-    // Crops the raw mask to `rect`; returns { contours, hierarchy } to clean up.
+    // Crops the raw mask to `rect` and returns its contours. Caller owns
+    // and must .delete() the returned MatVector; the hierarchy Mat is
+    // internal-only and deleted here (it would otherwise leak on every
+    // call, which matters a lot once detection runs continuously).
     const roi = mask.roi(rect);
     const inverted = new cv.Mat();
     cv.bitwise_not(roi, inverted);
@@ -140,11 +147,12 @@
     cv.findContours(inverted, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
     roi.delete();
     inverted.delete();
-    return { contours, hierarchy };
+    hierarchy.delete();
+    return contours;
   }
 
   function countPips(cv, mask, dieRect, outerContour) {
-    const { contours } = contourAt(cv, mask, dieRect);
+    const contours = contourAt(cv, mask, dieRect);
     const dieArea = dieRect.width * dieRect.height;
     let pips = 0;
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-<title>GNew Farkle Scorer V10152026</title>
+<title>Farkle Dice Scorer</title>
 <meta name="description" content="Point your camera at your dice and get an instant Farkle score, tracked separately by dice color." />
 
 <!-- Add to Home Screen support -->
@@ -25,7 +25,7 @@
   <!-- ===================== HOME / SCOREBOARD ===================== -->
   <section id="view-home" class="view">
     <header class="topbar">
-      <h1>🎲 GNew Farkle Scorer V10152026</h1>
+      <h1>🎲 Farkle Scorer</h1>
       <button class="icon-btn" id="btn-open-settings" aria-label="Settings">⚙️</button>
     </header>
 
@@ -91,12 +91,22 @@
       <button class="tab-btn" id="tab-manual-btn">✏️ Manual</button>
     </div>
 
-    <!-- Camera tab: live view -->
+    <!-- Camera tab: live view — detection runs continuously, no shutter tap needed -->
     <div id="camera-live" class="camera-wrap">
-      <video id="video" playsinline autoplay muted></video>
-      <div class="viewfinder"></div>
+      <div class="video-stack">
+        <video id="video" playsinline autoplay muted></video>
+        <div id="viewfinder-live" class="viewfinder"></div>
+      </div>
+      <p id="live-status" class="banner">Point your camera at your dice…</p>
+      <div id="lock-banner" class="banner banner-success hidden">
+        <span id="lock-banner-text"></span>
+        <div class="btn-row">
+          <button class="btn btn-outline" id="btn-lock-edit">Edit</button>
+          <button class="btn btn-secondary" id="btn-lock-cancel">Keep Reading</button>
+        </div>
+      </div>
       <p id="camera-error" class="banner banner-error hidden"></p>
-      <button class="btn btn-primary btn-large" id="btn-take-photo">Capture</button>
+      <button class="btn btn-outline" id="btn-take-photo">Freeze &amp; Edit Manually</button>
     </div>
 
     <!-- Camera tab: review captured frame -->
@@ -144,8 +154,10 @@
       <span class="icon-btn-spacer"></span>
     </header>
     <div class="camera-wrap">
-      <video id="video-cal" playsinline autoplay muted></video>
-      <div class="viewfinder viewfinder-small"></div>
+      <div class="video-stack">
+        <video id="video-cal" playsinline autoplay muted></video>
+        <div class="viewfinder viewfinder-small"></div>
+      </div>
       <p class="muted">Center one of this color's dice in the circle, in the same light you'll play under, then tap Sample.</p>
       <p id="cal-error" class="banner banner-error hidden"></p>
       <button class="btn btn-primary btn-large" id="btn-sample-color">Sample</button>

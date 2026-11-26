@@ -70,7 +70,9 @@
 
   async function startCamera(videoEl) {
     stopCamera();
-    const constraints = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false };
+    // A lower resolution keeps continuous live detection fast enough to feel
+    // instant on a phone; dice pips don't need full HD to be countable.
+    const constraints = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 960 }, height: { ideal: 720 } }, audio: false };
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
     currentStream = stream;
     videoEl.srcObject = stream;
@@ -82,6 +84,14 @@
       currentStream.getTracks().forEach((t) => t.stop());
       currentStream = null;
     }
+  }
+
+  function captureStillFrame(videoEl) {
+    const canvas = $('canvas-still');
+    canvas.width = videoEl.videoWidth;
+    canvas.height = videoEl.videoHeight;
+    canvas.getContext('2d').drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+    return canvas;
   }
 
   // ======================= Home / Scoreboard =======================
@@ -246,6 +256,16 @@
   }
 
   // ======================= Capture / Roll flow =======================
+  //
+  // Camera mode reads dice *live*: it keeps analyzing the video feed (not
+  // waiting for a shutter tap), and once the same reading holds steady for
+  // a few frames in a row it "locks" and auto-scores after a short
+  // countdown — tap Edit during that countdown to correct it first, or
+  // Keep Reading to ignore a bad lock and keep scanning.
+
+  const LIVE_TICK_MS = 350; // how often to re-analyze the video feed
+  const LIVE_STABLE_READS = 3; // consecutive matching reads before locking
+  const LOCK_CONFIRM_SECONDS = 2; // countdown before an auto-locked read scores
 
   let captureCtx = {
     activeColor: null,
@@ -254,25 +274,28 @@
     tab: 'camera',
   };
 
+  let live = {
+    running: false,
+    tickTimer: null,
+    lockTimer: null,
+    stableSignature: null,
+    stableCount: 0,
+    locking: false,
+  };
+
   function openCapture() {
     const g = state.game;
     const player = g.players[g.currentPlayerIndex];
     captureCtx = { activeColor: player.color, diceToRoll: g.diceRemaining, detections: [], tab: 'camera' };
     $('capture-title').textContent = `Roll ${g.diceRemaining} ${player.name} dice`;
-    switchCaptureTab('camera');
-    $('camera-live').classList.remove('hidden');
     $('camera-review').classList.add('hidden');
     $('camera-error').classList.add('hidden');
     showView('view-capture');
-    startCamera($('video')).catch((err) => {
-      console.warn(err);
-      $('camera-error').textContent =
-        'Could not access the camera (needs HTTPS and camera permission). Use the Manual tab instead.';
-      $('camera-error').classList.remove('hidden');
-    });
+    switchCaptureTab('camera');
   }
 
   function closeCapture() {
+    stopLiveLoop();
     stopCamera();
     showView('view-home');
   }
@@ -285,12 +308,148 @@
     $('camera-review').classList.add('hidden');
     $('manual-entry').classList.toggle('hidden', tab !== 'manual');
     if (tab === 'camera') {
-      $('camera-live').classList.remove('hidden');
-      startCamera($('video')).catch(() => {});
+      $('camera-error').classList.add('hidden');
+      startCamera($('video'))
+        .then(startLiveLoop)
+        .catch((err) => {
+          console.warn(err);
+          $('camera-error').textContent =
+            'Could not access the camera (needs HTTPS and camera permission). Use the Manual tab instead.';
+          $('camera-error').classList.remove('hidden');
+        });
     } else {
+      stopLiveLoop();
       stopCamera();
       renderManualDice();
     }
+  }
+
+  // ---- Live detection loop ----
+
+  function startLiveLoop() {
+    stopLiveLoop();
+    live.running = true;
+    live.stableSignature = null;
+    live.stableCount = 0;
+    live.locking = false;
+    setLiveStatus('Point your camera at your dice…');
+    $('lock-banner').classList.add('hidden');
+    $('viewfinder-live').classList.remove('locked');
+    scheduleLiveTick();
+  }
+
+  function stopLiveLoop() {
+    live.running = false;
+    live.locking = false;
+    if (live.tickTimer) clearTimeout(live.tickTimer);
+    if (live.lockTimer) clearInterval(live.lockTimer);
+    live.tickTimer = null;
+    live.lockTimer = null;
+  }
+
+  function scheduleLiveTick() {
+    live.tickTimer = setTimeout(runLiveTick, LIVE_TICK_MS);
+  }
+
+  function setLiveStatus(text) {
+    const el = $('live-status');
+    if (el) el.textContent = text;
+  }
+
+  function runLiveTick() {
+    if (!live.running || live.locking) return;
+    const video = $('video');
+    if (!video.videoWidth) {
+      scheduleLiveTick();
+      return;
+    }
+    if (!(window.cvReady && window.cv && window.cv.Mat)) {
+      setLiveStatus('Loading image recognition…');
+      scheduleLiveTick();
+      return;
+    }
+    const colorEntry = findColor(captureCtx.activeColor);
+    if (!colorEntry || !colorEntry.profile) {
+      setLiveStatus(`${captureCtx.activeColor} isn't calibrated yet — use Manual, or calibrate it in Settings.`);
+      scheduleLiveTick();
+      return;
+    }
+
+    const canvas = captureStillFrame(video);
+    let results = [];
+    try {
+      results = DiceVision.analyzeFrame(window.cv, canvas, [colorEntry.profile]);
+    } catch (e) {
+      console.error('Live detection failed', e);
+    }
+    captureCtx.detections = results.map((r) => ({ ...r, manual: false }));
+
+    const values = captureCtx.detections.map((d) => d.value).sort((a, b) => a - b);
+    if (values.length === 0) {
+      live.stableSignature = null;
+      live.stableCount = 0;
+      setLiveStatus('Point your camera at your dice…');
+    } else {
+      const signature = values.join(',');
+      if (signature === live.stableSignature) {
+        live.stableCount += 1;
+      } else {
+        live.stableSignature = signature;
+        live.stableCount = 1;
+      }
+      const countHint = values.length === captureCtx.diceToRoll ? '' : ` (expecting ${captureCtx.diceToRoll})`;
+      setLiveStatus(`Seeing: ${values.join(', ')}${countHint}`);
+
+      if (live.stableCount >= LIVE_STABLE_READS) {
+        beginLockIn(values);
+        return;
+      }
+    }
+    scheduleLiveTick();
+  }
+
+  function beginLockIn(values) {
+    live.locking = true;
+    $('viewfinder-live').classList.add('locked');
+    $('lock-banner').classList.remove('hidden');
+
+    let secondsLeft = LOCK_CONFIRM_SECONDS;
+    const render = () => {
+      $('lock-banner-text').textContent = `Locked: ${values.join(', ')} — scoring in ${secondsLeft}s`;
+    };
+    render();
+    live.lockTimer = setInterval(() => {
+      secondsLeft -= 1;
+      if (secondsLeft <= 0) {
+        clearInterval(live.lockTimer);
+        live.lockTimer = null;
+        stopLiveLoop();
+        stopCamera();
+        finishRoll(values);
+      } else {
+        render();
+      }
+    }, 1000);
+  }
+
+  function cancelLockIn() {
+    if (live.lockTimer) clearInterval(live.lockTimer);
+    live.lockTimer = null;
+    live.locking = false;
+    live.stableSignature = null;
+    live.stableCount = 0;
+    $('lock-banner').classList.add('hidden');
+    $('viewfinder-live').classList.remove('locked');
+    scheduleLiveTick();
+  }
+
+  function editLockIn() {
+    if (live.lockTimer) clearInterval(live.lockTimer);
+    live.lockTimer = null;
+    stopLiveLoop();
+    $('lock-banner').classList.add('hidden');
+    $('viewfinder-live').classList.remove('locked');
+    freezeAndEdit();
   }
 
   function renderManualDice() {
@@ -310,22 +469,21 @@
     }
   }
 
-  function takePhoto() {
-    const video = $('video');
-    const canvas = $('canvas-still');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  // Manual override: freeze the current frame and drop into the editable
+  // chip view, for when live auto-lock is struggling (bad light, dice that
+  // look alike, etc.) — a safety valve, not the primary path.
+  function freezeAndEdit() {
+    const canvas = captureStillFrame($('video'));
+    stopLiveLoop();
     stopCamera();
 
     $('camera-live').classList.add('hidden');
     $('camera-review').classList.remove('hidden');
 
-    runDetection(canvas);
+    runDetectionFull(canvas);
   }
 
-  function runDetection(canvas) {
+  function runDetectionFull(canvas) {
     const profiles = state.colors.filter((c) => c.profile).map((c) => c.profile);
     let results = [];
     if (window.cvReady && window.cv && window.cv.Mat) {
@@ -743,15 +901,17 @@
     $('btn-capture-close').addEventListener('click', closeCapture);
     $('tab-camera-btn').addEventListener('click', () => switchCaptureTab('camera'));
     $('tab-manual-btn').addEventListener('click', () => switchCaptureTab('manual'));
-    $('btn-take-photo').addEventListener('click', takePhoto);
+    $('btn-take-photo').addEventListener('click', freezeAndEdit);
     $('btn-retake').addEventListener('click', () => {
       $('camera-review').classList.add('hidden');
       $('camera-live').classList.remove('hidden');
-      startCamera($('video')).catch(() => {});
+      switchCaptureTab('camera');
     });
     $('btn-add-die').addEventListener('click', addMissedDie);
     $('btn-confirm-camera').addEventListener('click', confirmCameraRoll);
     $('btn-confirm-manual').addEventListener('click', confirmManualRoll);
+    $('btn-lock-edit').addEventListener('click', editLockIn);
+    $('btn-lock-cancel').addEventListener('click', cancelLockIn);
 
     $('btn-result-continue').addEventListener('click', continueFromResult);
 
